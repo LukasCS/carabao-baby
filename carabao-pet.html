@@ -426,7 +426,7 @@ function notify(msg){
 function sleepWindow(p){ // real-clock schedules per stage, from the original charts
   if(p.stage===2)return[20,9];   // child 8PM-9AM
   if(p.stage===3)return[21,9];   // teen 9PM-9AM
-  if(p.stage===4)return[22,9];   // adult 10PM-9AM
+  if(p.stage===4)return p.form==="bantay"?[22,10]:[22,9]; // adult 10PM-9AM; secret form sleeps in until 10 (ROM)
   return null;}                   // egg/baby: no nightly sleep (baby naps instead)
 function inSleep(p){const w=sleepWindow(p);if(!w)return false;
   const h=new Date().getHours();return h>=w[0]||h<w[1];}
@@ -441,6 +441,14 @@ function scheduleNextPoop(p,now){
     return p.pooCount===1?p.hatched+40*MIN:Number.MAX_SAFE_INTEGER;}
   return now+3*HOUR;}
 function lifespan(p){return Math.max(8,14-p.mistakes);} // old age, shortened by care mistakes
+/* [hunger, happy] minutes-per-heart — read directly from the original ROM's character table */
+function heartIntervals(p){
+  if(p.stage===1)return[3,4];        // Babytchi
+  if(p.stage===2)return[50,60];      // Marutchi
+  if(p.stage===3)return[75,85];      // Tamatchi/Kuchitamatchi
+  if(p.form==="glossy")return[81,91];// Mametchi tier
+  if(p.form==="bantay")return[45,50];// secret character tier (needy!)
+  return[60,70];}                    // Kuchipatchi/Nyorotchi tier
 
 /* ---------- evolution ---------- */
 function evoType(){const p=P();
@@ -622,6 +630,7 @@ function tick(){
 
   if(p.stage===0){
     if(now-p.born>EGG_MS){p.stage=1;p.hatched=now;p.nextPoop=scheduleFirstPoop(p,now);
+      p.hunger=1;p.happy=1; // ROM hatch init: both meters start at 1 of 4 hearts
       bounce();snd.happy();toast("🐣 It hatched!");
       if(!p.name){$("naming").classList.add("open");}}
     render();save();return;}
@@ -647,12 +656,10 @@ function tick(){
 
   /* --- stat decay (only while awake; original pets rest untouched while asleep) --- */
   if(!p.asleep&&!p.napping){
-    /* documented original rates: happy heart lost every 4 min (baby), 60 min (child), 85 min (teen).
-       hunger has no published exact numbers — baby estimated fast (8 min), rest hourly. */
-    const hungerRate=p.stage===1?1/8:1/60;
-    const happyRate=p.stage===1?1/4:p.stage===3?1/85:1/60;
-    p.hunger=clamp4(p.hunger-hungerRate*mins);
-    p.happy=clamp4(p.happy-happyRate*mins);
+    /* EXACT rates extracted from the P1 ROM's per-character stat table (minutes per heart) */
+    const[hI,hpI]=heartIntervals(p);
+    p.hunger=clamp4(p.hunger-mins/hI);
+    p.happy=clamp4(p.happy-mins/hpI);
     p.clean=clamp(p.clean-(0.05+p.poos.length*0.1)*mins);
     /* misbehaving call (fills discipline 25% per proper scold) */
     if(!p.nagging&&p.disc<100&&p.hunger>0&&p.happy>0&&Math.random()<0.004*mins){
