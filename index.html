@@ -582,7 +582,8 @@ function tick(){
 
   /* --- baby nap (approximate: 10 min nap 30 min after hatching; exact original minutes undocumented) --- */
   if(p.stage===1&&!p.napDone&&!p.napping&&now-p.hatched>NAP_AT){
-    p.napping=true;p.napEnd=now+NAP_LEN;say("😴 nap time...");snd.snore();}
+    if(now-p.hatched>NAP_AT+NAP_LEN){p.napDone=true;p.age++;} // nap window passed while page was closed
+    else{p.napping=true;p.napEnd=p.hatched+NAP_AT+NAP_LEN;say("😴 nap time...");snd.snore();}}
   if(p.napping&&now>p.napEnd){p.napDone=true;wakeUp("nap");}
 
   /* --- nightly sleep by stage schedule --- */
@@ -593,16 +594,17 @@ function tick(){
     say("😴 bedtime... turn off the lantern");snd.snore();}
   if(!shouldSleep&&p.asleep){wakeUp("morning");}
 
+  /* --- poop on schedule; runs during naps and after offline gaps, pauses only for night sleep --- */
+  if(!p.asleep&&now>=p.nextPoop&&p.poos.length<4){
+    p.poos.push({b:16+Math.random()*6,l:55+Math.random()*25});
+    p.nextPoop=scheduleNextPoop(p,now);}
+
   /* --- stat decay (only while awake; original pets rest untouched while asleep) --- */
   if(!p.asleep&&!p.napping){
     const rate=p.stage===1?1/30:1/60;   // baby loses a heart ~every 30 min, others ~every 60
     p.hunger=clamp4(p.hunger-rate*mins);
     p.happy=clamp4(p.happy-rate*mins);
     p.clean=clamp(p.clean-(0.05+p.poos.length*0.1)*mins);
-    /* poop on schedule */
-    if(now>=p.nextPoop&&p.poos.length<4){
-      p.poos.push({b:16+Math.random()*6,l:55+Math.random()*25});
-      p.nextPoop=scheduleNextPoop(p,now);}
     /* misbehaving call (fills discipline 25% per proper scold) */
     if(!p.nagging&&p.disc<100&&p.hunger>0&&p.happy>0&&Math.random()<0.004*mins){
       p.nagging=true;p.nagSince=now;say("MOOO!! 📢");snd.beep();}
