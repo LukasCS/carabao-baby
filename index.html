@@ -313,6 +313,7 @@ const P=()=>S.pet;
 let AC=null;
 function tone(f,d,t="square",v=.06,w=0){if(S.muted)return;
   try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();
+  if(AC.state==="suspended")AC.resume(); // phones start audio suspended until a touch
   const o=AC.createOscillator(),g=AC.createGain();o.type=t;o.frequency.value=f;g.gain.value=v;
   o.connect(g);g.connect(AC.destination);o.start(AC.currentTime+w);o.stop(AC.currentTime+w+d);}catch(e){}}
 const snd={beep:()=>{tone(880,.09);tone(880,.09,"square",.06,.15);},
@@ -322,6 +323,10 @@ const snd={beep:()=>{tone(880,.09);tone(880,.09,"square",.06,.15);},
   chime:()=>{tone(784,.1,"sine",.07);tone(1047,.18,"sine",.07,.12);},
   snore:()=>{tone(110,.25,"sine",.05);}};
 $("mute").onclick=()=>{S.muted=!S.muted;$("mute").textContent=S.muted?"🔇":"🔊";save();};
+/* phones require a user touch before audio may play — unlock on the first touch */
+document.addEventListener("pointerdown",()=>{try{
+  AC=AC||new (window.AudioContext||window.webkitAudioContext)();
+  if(AC.state==="suspended")AC.resume();}catch(e){}});
 
 /* ---------- notifications ---------- */
 $("notifybtn").onclick=async()=>{
@@ -510,6 +515,14 @@ function say(m){const s=$("speech");s.textContent=m;s.classList.add("show");
 function toast(m){const t=document.createElement("div");t.className="toast";t.textContent=m;
   $("app").appendChild(t);setTimeout(()=>t.remove(),1900);}
 function bounce(){const el=$("pet");el.classList.remove("bounce");void el.offsetWidth;el.classList.add("bounce");}
+/* eating animation: food appears next to the pet and disappears in three bites */
+function eatAnim(em){const el=document.createElement("div");
+  el.style.cssText="position:absolute;left:36%;bottom:32%;z-index:30;font-size:36px;pointer-events:none;transition:transform .25s,opacity .25s;";
+  el.textContent=em;$("scene").appendChild(el);
+  let step=0;const iv=setInterval(()=>{step++;snd.munch();bounce();
+    if(step<3){el.style.transform=`scale(${1-step*0.3})`;el.style.opacity=String(1-step*0.25);}
+    else{clearInterval(iv);el.textContent="✨";el.style.transform="scale(1)";el.style.opacity="1";
+      setTimeout(()=>el.remove(),400);}},380);}
 
 /* ---------- sky ---------- */
 function applySky(){
@@ -623,7 +636,7 @@ function tick(){
 
   /* --- stat decay (only while awake; original pets rest untouched while asleep) --- */
   if(!p.asleep&&!p.napping){
-    const rate=p.stage===1?1/30:1/60;   // baby loses a heart ~every 30 min, others ~every 60
+    const rate=p.stage===1?1/8:1/60;    // original: baby is very needy (heart ~every 8 min), others ~every 60
     p.hunger=clamp4(p.hunger-rate*mins);
     p.happy=clamp4(p.happy-rate*mins);
     p.clean=clamp(p.clean-(0.05+p.poos.length*0.1)*mins);
@@ -678,15 +691,18 @@ function canAct(){const p=P();
 $("a-feed").onclick=()=>{if(!canAct())return;const p=P();
   if(p.nagging){say("😤 hmph! (misbehaving — scold it)");return;} // original: refuses meals while misbehaving
   if(p.hunger>=4){say("full! 🍈❌");return;}
-  const menu=[["guavas","Guava"],["mango","Mango"],["banana","Banana"],["rice","Rice snack"]];
-  for(const[k,label]of menu){const have=k==="guavas"?S.guavas:S.food[k];
+  const menu=[["guavas","Guava","🍈"],["mango","Mango","🥭"],["banana","Banana","🍌"],["rice","Rice snack","🍙"]];
+  for(const[k,label,em]of menu){const have=k==="guavas"?S.guavas:S.food[k];
     if(have>0){if(k==="guavas")S.guavas--;else S.food[k]--;
-      p.hunger=clamp4(p.hunger+1);p.weight+=1;bounce();snd.munch();say("nom nom "+label);render();save();return;}}
+      p.hunger=clamp4(p.hunger+1);p.weight+=1;eatAnim(em);say("nom nom "+label);render();save();return;}}
   say("No food! Pick guavas 🌳");};
 $("a-snack").onclick=()=>{if(!canAct())return;const p=P();
   if(S.food.snack<=0){say("No snacks — buy turón 🛒");return;}
   S.food.snack--;p.happy=clamp4(p.happy+1);p.weight+=2; // never refused, original rule
-  bounce();snd.munch();say("🍡 yum!!");render();save();};
+  /* original rule: too many snacks in a short time makes it sick */
+  const now=Date.now();p.snackLog=(p.snackLog||[]).filter(t=>now-t<15*MIN);p.snackLog.push(now);
+  if(p.snackLog.length>=5&&!p.sick){p.sick=true;p.sickSince=now;say("🤢 too many sweets...");toast("🤒 Sick from too many snacks!");}
+  eatAnim("🍡");say("🍡 yum!!");render();save();};
 $("a-clean").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0)return;cleanAll();};
 $("a-med").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0)return;
   if(!p.sick){say("not sick! 💪");return;}
