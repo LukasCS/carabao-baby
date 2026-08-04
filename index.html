@@ -682,6 +682,8 @@ function tick(){
 
   /* --- sickness countdown (ROM: ticks every minute, day and night; poop overflow zeroes it) --- */
   if(p.sickTimer===undefined)p.sickTimer=sickInterval(p);
+  /* repair saves from before the evolution-countdown existed: give child/teen pets their timer */
+  if((p.stage===2||p.stage===3)&&(p.evoLeft===undefined||p.evoLeft===null))p.evoLeft=evoMinutes(p.stage);
   if(!p.sick){
     p.sickTimer-=mins;
     if(p.poos.length>=8)p.sickTimer=0;
@@ -727,6 +729,9 @@ function tick(){
 }
 setInterval(tick,5000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)tick();});
+
+/* dev helper: trigger a test discipline call from the browser console with testMoo() */
+window.testMoo=()=>{const p=P();p.nagging=true;p.nagSince=Date.now();say("MOOO!! 📢");snd.beep();render();};
 
 /* ---------- lantern ---------- */
 $("lantern").onclick=()=>{const p=P();if(!p.asleep)return;
