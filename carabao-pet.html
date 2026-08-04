@@ -316,13 +316,24 @@ function tone(f,d,t="square",v=.06,w=0){if(S.muted)return;
   if(AC.state==="suspended")AC.resume(); // phones start audio suspended until a touch
   const o=AC.createOscillator(),g=AC.createGain();o.type=t;o.frequency.value=f;g.gain.value=v;
   o.connect(g);g.connect(AC.destination);o.start(AC.currentTime+w);o.stop(AC.currentTime+w+d);}catch(e){}}
-const snd={beep:()=>{tone(880,.09);tone(880,.09,"square",.06,.15);},
-  munch:()=>{tone(220,.06,"sawtooth");tone(180,.06,"sawtooth",.06,.09);},
-  happy:()=>{tone(523,.08);tone(659,.08,"square",.06,.1);tone(784,.12,"square",.06,.2);},
-  sad:()=>{tone(330,.12);tone(247,.2,"square",.06,.14);},
-  chime:()=>{tone(784,.1,"sine",.07);tone(1047,.18,"sine",.07,.12);},
-  snore:()=>{tone(110,.25,"sine",.05);}};
-$("mute").onclick=()=>{S.muted=!S.muted;$("mute").textContent=S.muted?"🔇":"🔊";save();};
+/* The real P1 buzzer can produce exactly 8 square-wave tones (32768 Hz crystal / divider),
+   confirmed from the TamaLib emulator source: */
+const BZ=[4096.0,3276.8,2730.7,2340.6,2048.0,1638.4,1365.3,1170.3]; // index 0-7, high → low
+/* play a sequence of [freqIndex, seconds] notes back to back, buzzer-style */
+function seq(notes,v=.05){let w=0;for(const[i,d]of notes){tone(BZ[i],d,"square",v,w);w+=d+.02;}}
+const snd={
+  btn:  ()=>seq([[1,.05]]),                                  // button/menu confirm blip (ROM entry 0xE94)
+  beep: ()=>seq([[7,.09],[7,.09],[7,.09]]),                  // attention call: looping low beeps (0xEA9)
+  munch:()=>seq([[6,.05],[7,.05]]),                          // chew blip pair
+  happy:()=>seq([[5,.07],[3,.07],[1,.07],[0,.1]]),           // short rising jingle
+  evolve:()=>seq([[7,.08],[6,.08],[5,.08],[4,.08],[2,.08],[0,.14]]), // rising 6-note arpeggio (0xEF0)
+  sad:  ()=>seq([[4,.12],[6,.14],[7,.22]]),                  // descending
+  chime:()=>seq([[2,.08],[0,.12]]),
+  snore:()=>seq([[7,.2]],.03)};
+$("mute").onclick=()=>{S.muted=!S.muted;$("mute").textContent=S.muted?"🔇":"🔊";save();snd.btn();};
+/* original ROM fires a confirm blip from every button/menu press — mirror that on all buttons */
+document.addEventListener("pointerdown",e=>{
+  if(e.target.closest("button")&&!S.muted)snd.btn();});
 /* phones require a user touch before audio may play — unlock on the first touch */
 document.addEventListener("pointerdown",()=>{try{
   AC=AC||new (window.AudioContext||window.webkitAudioContext)();
@@ -571,13 +582,13 @@ function checkStage(){const p=P();const now=Date.now();
   else if(p.stage===4&&!p.form){} // form set at stage entry
   // secret transform: adult Glossy with perfect record, at age 8+ (original: hidden adult at 8-12)
   if(p.stage===4&&p.form==="glossy"&&p.age>=8&&p.mistakes===0&&p.disc>=100&&p.weight>=8&&p.weight<=18){
-    p.form="bantay";S.unlocked.bantay=true;bounce();snd.happy();
+    p.form="bantay";S.unlocked.bantay=true;bounce();snd.evolve();
     toast("✨ SECRET EVOLUTION! The legendary Bantay!");}
 }
 function enterStage(st){const p=P();
   p.stage=st;p.sickDoneStage=Math.min(p.sickDoneStage,st-1);
   p.nextPoop=scheduleFirstPoop(p,Date.now());
-  bounce();snd.happy();
+  bounce();snd.evolve(); // rising 6-note arpeggio, as in the original ROM's evolution sound
   if(st===4){p.form=evoType();S.unlocked[p.form]=true;
     toast(`All grown up: ${EVO_NAMES[p.form]}! 🐃`);
     if(!p.ended)setTimeout(ending,1500);}
