@@ -206,6 +206,10 @@ h1,h2,.fredoka{font-family:'Fredoka',sans-serif;}
       <h2 style="margin-top:14px">Carabao Album 🐃</h2>
       <div class="gallery" id="gallery"></div>
       <button class="closebtn" id="notifybtn" style="background:#7ea0c8;box-shadow:0 3px 0 #4d6b90">🔔 Enable attention alerts</button>
+      <div id="cloudarea" style="margin:8px 0;text-align:center">
+        <div id="gbtn" style="display:flex;justify-content:center"></div>
+        <div id="cloudstatus" style="font-size:11px;margin-top:4px;color:#6b5d55">☁️ Cloud save: not signed in</div>
+      </div>
       <button class="closebtn" id="exportbtn" style="background:#9ec87e;box-shadow:0 3px 0 #6b904d">💾 Copy backup code</button>
       <button class="closebtn" id="importbtn" style="background:#c8b27e;box-shadow:0 3px 0 #907c4d">📥 Restore backup code</button>
       <button class="closebtn" id="shopclose">Close</button>
@@ -327,6 +331,51 @@ $("importbtn").onclick=()=>{const code=prompt("Paste your backup code:");if(!cod
     S=Object.assign(S,data);S.pet=Object.assign(freshPet(1),data.pet);
     S.pet.lastTick=Date.now();save();render();toast("📥 Save restored!");}
   catch(e){toast("❌ That code didn't work");}};
+
+/* ---------- cloud save (Google sign-in; save stored on our own server) ---------- */
+const CLOUD_API="https://aetherseed.duckdns.org/carabao";
+const GCLIENT="1036179493918-l6su1t4tqbimtriad8e6c345nngrgeae.apps.googleusercontent.com";
+let gToken=null,gTokenAt=0,cloudPushT=0;
+function cloudOK(){return gToken&&Date.now()-gTokenAt<50*60*1000;} // Google tokens last ~1h
+function cloudStatus(m){const el=$("cloudstatus");if(el)el.textContent=m;}
+function initCloud(){
+  if(initCloud.done)return;initCloud.done=true;
+  const s=document.createElement("script");s.src="https://accounts.google.com/gsi/client";s.async=true;
+  s.onload=()=>{try{
+    google.accounts.id.initialize({client_id:GCLIENT,callback:r=>{
+      gToken=r.credential;gTokenAt=Date.now();
+      cloudStatus("☁️ Signed in — syncing...");cloudPull();}});
+    google.accounts.id.renderButton($("gbtn"),{theme:"outline",size:"medium",width:220});
+  }catch(e){cloudStatus("☁️ Google sign-in unavailable");}};
+  s.onerror=()=>cloudStatus("☁️ Google sign-in blocked/offline");
+  document.head.appendChild(s);}
+async function cloudPull(){
+  try{
+    const r=await fetch(CLOUD_API+"/save",{headers:{authorization:"Bearer "+gToken}});
+    if(r.status===404){cloudStatus("☁️ No cloud save yet — uploading this one");cloudPush(true);return;}
+    if(!r.ok)throw 0;
+    const d=await r.json();
+    if((d.savedAt||0)>(S.pet.lastTick||0)){
+      const data=JSON.parse(d.save);
+      S=Object.assign(S,data);S.pet=Object.assign(freshPet(1),data.pet);
+      S.pet.lastTick=Date.now();save();render();
+      cloudStatus("☁️ Loaded newer cloud save ✓");toast("☁️ Cloud save loaded!");}
+    else{cloudStatus("☁️ This device is newest — uploading");cloudPush(true);}
+  }catch(e){cloudStatus("☁️ Sync failed — will retry");}}
+async function cloudPush(force){
+  if(!cloudOK())return;
+  if(!force&&Date.now()-cloudPushT<60*1000)return;
+  cloudPushT=Date.now();
+  try{
+    const r=await fetch(CLOUD_API+"/save",{method:"PUT",
+      headers:{authorization:"Bearer "+gToken,"content-type":"application/json"},
+      body:JSON.stringify({save:JSON.stringify(S),savedAt:S.pet.lastTick||Date.now()})});
+    cloudStatus(r.ok?"☁️ Cloud save up to date ✓":"☁️ Upload failed — will retry");
+    if(r.status===401){gToken=null;cloudStatus("☁️ Session expired — sign in again");}
+  }catch(e){cloudStatus("☁️ Offline — will retry");}}
+function cloudPushSoon(){if(cloudOK())cloudPush(false);}
+setInterval(()=>cloudPush(false),2*60*1000); // regular upload every 2 minutes while signed in
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&cloudOK())cloudPush(true);});
 
 let lastNotify=0;
 function notify(msg){
@@ -632,7 +681,7 @@ $("a-mud").onclick=()=>{if(!canAct())return;const p=P();
   say("splash! 🟤");snd.munch();render();save();setTimeout(()=>el.classList.remove("inmud"),2600);};
 $("pet").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0||p.asleep||p.napping)return;
   bounce();say(["moo?","💛","*sniff*","hi!"][Math.floor(Math.random()*4)]);};
-$("hut").onclick=()=>{renderShop();$("shop").classList.add("open");};
+$("hut").onclick=()=>{renderShop();initCloud();$("shop").classList.add("open");};
 
 /* ---------- shop ---------- */
 const SHOP=[
