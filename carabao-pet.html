@@ -366,7 +366,7 @@ $("importbtn").onclick=()=>{const code=prompt("Paste your backup code:");if(!cod
 /* ---------- cloud save (Google sign-in; save stored on our own server) ---------- */
 const CLOUD_API="https://aetherseed.duckdns.org/carabao";
 const GCLIENT="1036179493918-l6su1t4tqbimtriad8e6c345nngrgeae.apps.googleusercontent.com";
-let gToken=null,gTokenAt=0,cloudPushT=0,cloudWho="";
+let gToken=null,gTokenAt=0,cloudPushT=0,cloudWho="",gSub="";
 function cloudOK(){return gToken&&Date.now()-gTokenAt<50*60*1000;} // Google tokens last ~1h
 function cloudStatus(m){const el=$("cloudstatus");if(el)el.textContent=(cloudWho?"👤 "+cloudWho+" · ":"")+m;}
 let lifeStarted=false;
@@ -382,7 +382,7 @@ function initCloud(){
     google.accounts.id.initialize({client_id:GCLIENT,callback:r=>{
       gToken=r.credential;gTokenAt=Date.now();
       try{const pl=JSON.parse(decodeURIComponent(escape(atob(r.credential.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")))));
-        cloudWho=pl.name||pl.email||"";}catch(e){cloudWho="";}
+        cloudWho=pl.name||pl.email||"";gSub=pl.sub||"";}catch(e){cloudWho="";gSub="";}
       cloudStatus("☁️ Signed in — syncing...");toast("👤 Signed in"+(cloudWho?" as "+cloudWho:"")+"!");
       cloudPull().finally(beginLife);}});
     google.accounts.id.renderButton($("gbtn"),{theme:"outline",size:"medium",width:220});
@@ -396,19 +396,27 @@ function initCloud(){
 $("offlinebtn").onclick=beginLife;
 async function cloudPull(){
   try{
+    /* the local save remembers which Google account it belongs to (S.owner).
+       A DIFFERENT account signing in must never overwrite its cloud with this device's pet. */
+    const foreign=S.owner&&gSub&&S.owner!==gSub;
     const r=await fetch(CLOUD_API+"/save",{headers:{authorization:"Bearer "+gToken}});
-    if(r.status===404){cloudStatus("☁️ No cloud save yet — uploading this one");cloudPush(true);return;}
+    if(r.status===404){
+      if(foreign){S.pet=freshPet(1,null);S.owner=gSub;save();render();
+        cloudStatus("☁️ New account — fresh egg");toast("🥚 This account had no pet — starting fresh!");}
+      else{S.owner=gSub;cloudStatus("☁️ No cloud save yet — uploading this one");cloudPush(true);}
+      return;}
     if(!r.ok)throw 0;
     const d=await r.json();
-    if((d.savedAt||0)>(S.pet.lastTick||0)){
+    if(foreign||(d.savedAt||0)>(S.pet.lastTick||0)){
       const data=JSON.parse(d.save);
       S=Object.assign(S,data);S.pet=Object.assign(freshPet(1),data.pet);
-      S.pet.lastTick=Date.now();save();render();
-      cloudStatus("☁️ Loaded newer cloud save ✓");toast("☁️ Cloud save loaded!");}
-    else{cloudStatus("☁️ This device is newest — uploading");cloudPush(true);}
+      S.owner=gSub;S.pet.lastTick=Date.now();save();render();
+      cloudStatus("☁️ Loaded this account's cloud save ✓");toast("☁️ Cloud save loaded!");}
+    else{S.owner=gSub;cloudStatus("☁️ This device is newest — uploading");cloudPush(true);}
   }catch(e){cloudStatus("☁️ Sync failed — will retry");}}
 async function cloudPush(force){
   if(!cloudOK())return;
+  if(S.owner&&gSub&&S.owner!==gSub)return; // never upload another account's pet
   if(!force&&Date.now()-cloudPushT<60*1000)return;
   cloudPushT=Date.now();
   try{
