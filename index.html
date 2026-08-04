@@ -316,21 +316,27 @@ function tone(f,d,t="square",v=.06,w=0){if(S.muted)return;
   if(AC.state==="suspended")AC.resume(); // phones start audio suspended until a touch
   const o=AC.createOscillator(),g=AC.createGain();o.type=t;o.frequency.value=f;g.gain.value=v;
   o.connect(g);g.connect(AC.destination);o.start(AC.currentTime+w);o.stop(AC.currentTime+w+d);}catch(e){}}
-/* The real P1 buzzer can produce exactly 8 square-wave tones (32768 Hz crystal / divider),
-   confirmed from the TamaLib emulator source: */
-const BZ=[4096.0,3276.8,2730.7,2340.6,2048.0,1638.4,1365.3,1170.3]; // index 0-7, high → low
-/* play a sequence of [freqIndex, seconds] notes back to back, buzzer-style */
-function seq(notes,v=.05){let w=0;for(const[i,d]of notes){tone(BZ[i],d,"square",v,w);w+=d+.02;}}
+/* Note-for-note melodies decoded from the original ROM's sound table (entries 0x80-0xF0).
+   The 8 possible buzzer tones (Hz): index 0-7 below. Durations assume the 32 Hz sequencer
+   reading (31.25 ms/tick); the chip may count one tick shorter (~27.3 ms) — ±14% tempo. */
+const F=[4096.0,3276.8,2730.7,2340.6,2048.0,1638.4,1365.3,1170.3];
+/* play [frequencyHz|0-for-rest, seconds] notes back to back */
+function seq(notes,v=.05){let w=0;for(const[f,d]of notes){if(f)tone(f,d,"square",v,w);w+=d;}}
+const CALL_CYCLE=[[F[2],.0625],[0,.0625],[F[3],.25],[0,.25]]; // ROM 0xA5 attention-call cycle
 const snd={
-  btn:  ()=>seq([[1,.05]]),                                  // button/menu confirm blip (ROM entry 0xE94)
-  beep: ()=>seq([[7,.09],[7,.09],[7,.09]]),                  // attention call: looping low beeps (0xEA9)
-  munch:()=>seq([[6,.05],[7,.05]]),                          // chew blip pair
-  happy:()=>seq([[5,.07],[3,.07],[1,.07],[0,.1]]),           // short rising jingle
-  evolve:()=>seq([[7,.08],[6,.08],[5,.08],[4,.08],[2,.08],[0,.14]]), // rising 6-note arpeggio (0xEF0)
-  sad:  ()=>seq([[4,.12],[6,.14],[7,.22]]),                  // descending
-  chime:()=>seq([[2,.08],[0,.12]]),
-  snore:()=>seq([[7,.2]],.03)};
-$("mute").onclick=()=>{S.muted=!S.muted;$("mute").textContent=S.muted?"🔇":"🔊";save();snd.btn();};
+  btn:   ()=>seq([[F[4],.0625]]),                          // ROM 0x94: button blip, 2048 Hz 62.5 ms
+  toggle:()=>seq([[F[5],.0625],[0,.0625],[F[3],.0625]]),   // ROM 0x97: settings-confirm
+  refuse:()=>seq([[F[7],.1875],[0,.125],[F[7],.375]]),     // ROM 0x9E: refuse/error buzz
+  beep:  ()=>seq(Array(9).fill(CALL_CYCLE).flat()),        // ROM 0xA5: attention call, 9 cycles (~5.6 s)
+  munch: ()=>seq([[F[4],.125],[F[2],.094],[F[4],.125],[F[2],.094]]), // ROM 0xD1 warble, 2 cycles
+  happy: ()=>seq([[F[4],.406],[F[2],.219],[F[3],.406],[F[4],.219],[F[5],.531]]), // ROM 0xE5 jingle
+  fanfare:()=>seq([[F[2],.406],[F[4],.406],[F[6],.406],[F[4],.406],[F[2],.406],[0,.406],[F[1],.531]]), // ROM 0xD6
+  evolve:()=>seq([[F[1],.219],[F[2],.25],[F[3],.281],[F[4],.344],[F[5],.406],[F[6],.469]]), // ROM 0xF0
+  sad:   ()=>seq([[F[3],.594],[0,.813],[F[3],.594],[0,.813],[F[3],.594]]), // ROM 0xBF death beeps, 3 cycles
+  hatch: ()=>seq([[F[3],1.531]]),                          // ROM 0x80: startup tone
+  chime: ()=>seq([[F[5],.0625],[0,.0625],[F[3],.0625]]),   // same confirm as toggle
+  snore: ()=>seq([[F[7],.2]],.03)};                        // no ROM snore recovered — quiet placeholder
+$("mute").onclick=()=>{S.muted=!S.muted;$("mute").textContent=S.muted?"🔇":"🔊";save();snd.toggle();};
 /* original ROM fires a confirm blip from every button/menu press — mirror that on all buttons */
 document.addEventListener("pointerdown",e=>{
   if(e.target.closest("button")&&!S.muted)snd.btn();});
@@ -631,7 +637,7 @@ function tick(){
   if(p.stage===0){
     if(now-p.born>EGG_MS){p.stage=1;p.hatched=now;p.nextPoop=scheduleFirstPoop(p,now);
       p.hunger=1;p.happy=1; // ROM hatch init: both meters start at 1 of 4 hearts
-      bounce();snd.happy();toast("🐣 It hatched!");
+      bounce();snd.hatch();toast("🐣 It hatched!");
       if(!p.name){$("naming").classList.add("open");}}
     render();save();return;}
 
@@ -684,12 +690,12 @@ function tick(){
     const need=p.hunger<=0||p.happy<=0;
     const win=p.stage===1?2*MIN:CALL_WINDOW;
     if(need){if(!p.needSince)p.needSince=now;
-      else if(now-p.needSince>win){p.mistakes++;p.needSince=now;say("💔 ...you forgot me");snd.sad();}}
+      else if(now-p.needSince>win){p.mistakes++;p.needSince=now;say("💔 ...you forgot me");snd.refuse();}}
     else p.needSince=0;
   } else if(p.asleep&&!p.lightsOff){
     /* lights left on while asleep: one care mistake per night after ~64 min (ROM) */
     if(!p.needSince)p.needSince=now;
-    else if(now-p.needSince>64*MIN&&!p.lightsMistake){p.lightsMistake=true;p.mistakes++;snd.sad();}
+    else if(now-p.needSince>64*MIN&&!p.lightsMistake){p.lightsMistake=true;p.mistakes++;snd.refuse();}
   }
   checkStage();
   render();save();
@@ -719,7 +725,7 @@ function canAct(){const p=P();
   return true;}
 $("a-feed").onclick=()=>{if(!canAct())return;const p=P();
   if(p.nagging){say("😤 hmph! (misbehaving — scold it)");return;} // original: refuses meals while misbehaving
-  if(p.hunger>=4){say("full! 🍈❌");return;}
+  if(p.hunger>=4){say("full! 🍈❌");snd.refuse();return;}
   const menu=[["guavas","Guava","🍈"],["mango","Mango","🥭"],["banana","Banana","🍌"],["rice","Rice snack","🍙"]];
   for(const[k,label,em]of menu){const have=k==="guavas"?S.guavas:S.food[k];
     if(have>0){if(k==="guavas")S.guavas--;else S.food[k]--;
@@ -733,7 +739,7 @@ $("a-snack").onclick=()=>{if(!canAct())return;const p=P();
   eatAnim("🍡");say("🍡 yum!!");render();save();};
 $("a-clean").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0)return;cleanAll();};
 $("a-med").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0)return;
-  if(!p.sick){say("not sick! 💪");return;}
+  if(!p.sick){say("not sick! 💪");snd.refuse();return;}
   if(S.meds<=0){say("No medicine — buy some 🛒");return;}
   S.meds--;p.sickDoses=(p.sickDoses||0)+1;
   if(p.sickDoses>=2){p.sick=false;p.sickDoses=0;toast("💊 All better!");snd.happy();} // ROM: fixed dose count, not random
@@ -879,7 +885,7 @@ function ending(){
   $("cstage").innerHTML="🐃🐃 🐃";
   $("ctext").textContent=`Two familiar shapes appear on the horizon... the parents came back! They find ${p.name||"their baby"} fully grown. ${line} They will visit often now — and one day, when ${p.name||"it"} grows old, they'll bring you a new egg. Keep caring! 💛`;
   $("cnext").textContent="Keep playing 🐃";
-  $("cskip").style.display="none";snd.happy();
+  $("cskip").style.display="none";snd.fanfare();
   $("cnext").onclick=()=>{$("cinema").style.display="none";};}
 /* new generation comes after natural death of a well-raised adult */
 const _dieOld=dieOldAge;
