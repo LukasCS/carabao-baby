@@ -636,9 +636,12 @@ function tick(){
 
   /* --- stat decay (only while awake; original pets rest untouched while asleep) --- */
   if(!p.asleep&&!p.napping){
-    const rate=p.stage===1?1/8:1/60;    // original: baby is very needy (heart ~every 8 min), others ~every 60
-    p.hunger=clamp4(p.hunger-rate*mins);
-    p.happy=clamp4(p.happy-rate*mins);
+    /* documented original rates: happy heart lost every 4 min (baby), 60 min (child), 85 min (teen).
+       hunger has no published exact numbers — baby estimated fast (8 min), rest hourly. */
+    const hungerRate=p.stage===1?1/8:1/60;
+    const happyRate=p.stage===1?1/4:p.stage===3?1/85:1/60;
+    p.hunger=clamp4(p.hunger-hungerRate*mins);
+    p.happy=clamp4(p.happy-happyRate*mins);
     p.clean=clamp(p.clean-(0.05+p.poos.length*0.1)*mins);
     /* misbehaving call (fills discipline 25% per proper scold) */
     if(!p.nagging&&p.disc<100&&p.hunger>0&&p.happy>0&&Math.random()<0.004*mins){
