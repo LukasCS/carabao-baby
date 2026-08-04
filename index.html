@@ -432,14 +432,13 @@ function inSleep(p){const w=sleepWindow(p);if(!w)return false;
   const h=new Date().getHours();return h>=w[0]||h<w[1];}
 /* Original P1 documented schedule: baby poops at 15 and 40 min after hatching (twice only),
    child poops 5 min after evolving, then one poop every 3 hours for the rest of its life. */
+/* ROM-exact: baby first poop 15 min after hatch then every 25 min; child 5 min after evolving; else every 180 min */
 function scheduleFirstPoop(p,now){
-  if(p.stage===1){p.pooCount=0;return p.hatched+15*MIN;}
+  if(p.stage===1)return p.hatched+15*MIN;
   if(p.stage===2)return now+5*MIN;
   return now+3*HOUR;}
-function scheduleNextPoop(p,now){
-  if(p.stage===1){p.pooCount=(p.pooCount||0)+1;
-    return p.pooCount===1?p.hatched+40*MIN:Number.MAX_SAFE_INTEGER;}
-  return now+3*HOUR;}
+function scheduleNextPoop(p,now){return p.stage===1?now+25*MIN:now+3*HOUR;}
+const SICK_INTERVAL=36*60; // minutes between scheduled sicknesses (mechanism from ROM; this value is an estimate)
 function lifespan(p){return Math.max(8,14-p.mistakes);} // old age, shortened by care mistakes
 /* [hunger, happy] minutes-per-heart — read directly from the original ROM's character table */
 function heartIntervals(p){
@@ -526,7 +525,7 @@ function render(){
   $("alert").classList.toggle("on",!!calls);
   if(calls&&!was){snd.beep();notify((p.name||"Your carabao")+" is calling! 📢");}
   document.querySelectorAll(".poo").forEach(e=>e.remove());
-  p.poos.forEach(pos=>{const el=document.createElement("div");el.className="poo";el.textContent="💩";
+  p.poos.slice(0,4).forEach(pos=>{const el=document.createElement("div");el.className="poo";el.textContent="💩"; // ROM draws max 4
     el.style.bottom=pos.b+"%";el.style.left=pos.l+"%";el.onclick=cleanAll;$("scene").appendChild(el);});
 }
 function say(m){const s=$("speech");s.textContent=m;s.classList.add("show");
@@ -594,7 +593,8 @@ function checkStage(){const p=P();const now=Date.now();
     toast("✨ SECRET EVOLUTION! The legendary Bantay!");}
 }
 function enterStage(st){const p=P();
-  p.stage=st;p.sickDoneStage=Math.min(p.sickDoneStage,st-1);
+  p.stage=st;
+  p.sickCount=0;p.sickTimer=SICK_INTERVAL; // ROM clears the sickness-episode counter on evolution
   p.nextPoop=scheduleFirstPoop(p,Date.now());
   bounce();snd.evolve(); // rising 6-note arpeggio, as in the original ROM's evolution sound
   if(st===4){p.form=evoType();S.unlocked[p.form]=true;
@@ -644,13 +644,13 @@ function tick(){
   /* --- nightly sleep by stage schedule --- */
   const shouldSleep=inSleep(p);
   if(shouldSleep&&!p.asleep&&!p.napping){
-    p.asleep=true;p.lightsOff=false;p.needSince=0;
+    p.asleep=true;p.lightsOff=false;p.needSince=0;p.lightsMistake=false;
     $("lantern").style.display="block";$("lantern").classList.remove("off");
     say("😴 bedtime... turn off the lantern");snd.snore();}
   if(!shouldSleep&&p.asleep){wakeUp("morning");}
 
   /* --- poop on schedule; runs during naps and after offline gaps, pauses only for night sleep --- */
-  if(!p.asleep&&now>=p.nextPoop&&p.poos.length<4){
+  if(!p.asleep&&now>=p.nextPoop&&p.poos.length<8){ // ROM caps the internal count at 8 (4 drawn)
     p.poos.push({b:16+Math.random()*6,l:55+Math.random()*25});
     p.nextPoop=scheduleNextPoop(p,now);}
 
@@ -665,23 +665,31 @@ function tick(){
     if(!p.nagging&&p.disc<100&&p.hunger>0&&p.happy>0&&Math.random()<0.004*mins){
       p.nagging=true;p.nagSince=now;say("MOOO!! 📢");snd.beep();}
     if(p.nagging&&now-p.nagSince>NAG_LEN){p.nagging=false;p.discMistakes++;}
-    /* sickness: once per stage + poop wallowing */
-    const scheduledSick=p.sickDoneStage<p.stage&&Math.random()<0.002*mins;
-    const poopSick=p.poos.length>=3&&Math.random()<0.02*mins;
-    if(!p.sick&&(scheduledSick||poopSick)){
-      p.sick=true;p.sickSince=now;p.sickDoneStage=p.stage;say("🤒 ...");}
-    if(p.sick&&now-p.sickSince>6*HOUR){die();return;}
-    /* starvation */
-    if(p.hunger<=0&&p.happy<=0&&now-(p.needSince||now)>12*HOUR){die();return;}
-    /* care mistakes: real call ignored 15 min (sickness excluded, original rule) */
+    /* sickness: deterministic countdown (ROM mechanism) — poop overflow zeroes it, 3 sicknesses per stage = death */
+    if(p.sickTimer===undefined)p.sickTimer=SICK_INTERVAL;
+    if(!p.sick){
+      p.sickTimer-=mins;
+      if(p.poos.length>=8)p.sickTimer=0;
+      if(p.sickTimer<=0){
+        p.sick=true;p.sickSince=now;p.sickDoses=0;p.sickTimer=SICK_INTERVAL;
+        p.sickCount=(p.sickCount||0)+1;say("🤒 ...");
+        if(p.sickCount>=3){die();return;}}}
+    if(p.sick&&now-p.sickSince>6*HOUR){die();return;} // ROM: ~352 min untreated = death
+    /* starvation: 12 h with hunger OR happy at zero (ROM: 720-minute zero-hearts counter) */
+    if(p.hunger<=0||p.happy<=0){
+      if(!p.zeroSince)p.zeroSince=now;
+      else if(now-p.zeroSince>12*HOUR){die();return;}}
+    else p.zeroSince=0;
+    /* care mistakes: call ignored past the window = 1 mistake (ROM: baby window ~2 min, others 15) */
     const need=p.hunger<=0||p.happy<=0;
+    const win=p.stage===1?2*MIN:CALL_WINDOW;
     if(need){if(!p.needSince)p.needSince=now;
-      else if(now-p.needSince>CALL_WINDOW){p.mistakes++;p.needSince=now;say("💔 ...you forgot me");snd.sad();}}
+      else if(now-p.needSince>win){p.mistakes++;p.needSince=now;say("💔 ...you forgot me");snd.sad();}}
     else p.needSince=0;
   } else if(p.asleep&&!p.lightsOff){
-    /* lights-on at bedtime: 15 min to fix it, then a care mistake (once per night) */
+    /* lights left on while asleep: one care mistake per night after ~64 min (ROM) */
     if(!p.needSince)p.needSince=now;
-    else if(now-p.needSince>CALL_WINDOW){p.mistakes++;p.needSince=now;snd.sad();}
+    else if(now-p.needSince>64*MIN&&!p.lightsMistake){p.lightsMistake=true;p.mistakes++;snd.sad();}
   }
   checkStage();
   render();save();
@@ -720,17 +728,16 @@ $("a-feed").onclick=()=>{if(!canAct())return;const p=P();
 $("a-snack").onclick=()=>{if(!canAct())return;const p=P();
   if(S.food.snack<=0){say("No snacks — buy turón 🛒");return;}
   S.food.snack--;p.happy=clamp4(p.happy+1);p.weight+=2; // never refused, original rule
-  /* original rule: too many snacks in a short time makes it sick */
-  const now=Date.now();p.snackLog=(p.snackLog||[]).filter(t=>now-t<15*MIN);p.snackLog.push(now);
-  if(p.snackLog.length>=5&&!p.sick){p.sick=true;p.sickSince=now;say("🤢 too many sweets...");toast("🤒 Sick from too many snacks!");}
+  /* ROM rule: each snack ticks the hidden sickness countdown down extra — sweets hasten sickness */
+  if(!p.sick&&p.sickTimer!==undefined)p.sickTimer-=15;
   eatAnim("🍡");say("🍡 yum!!");render();save();};
 $("a-clean").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0)return;cleanAll();};
 $("a-med").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0)return;
   if(!p.sick){say("not sick! 💪");return;}
   if(S.meds<=0){say("No medicine — buy some 🛒");return;}
-  S.meds--;
-  if(Math.random()<0.5){p.sick=false;toast("💊 All better!");snd.happy();} // original: press repeatedly until cured
-  else{say("💊 ...still sick, again!");snd.chime();}
+  S.meds--;p.sickDoses=(p.sickDoses||0)+1;
+  if(p.sickDoses>=2){p.sick=false;p.sickDoses=0;toast("💊 All better!");snd.happy();} // ROM: fixed dose count, not random
+  else{say("💊 ...still sick, one more!");snd.chime();}
   render();save();};
 $("a-scold").onclick=()=>{const p=P();if(!canAct())return;
   if(p.nagging){p.nagging=false;p.disc=clamp(p.disc+25);say("...sorry 😔");toast("☝️ Discipline +25%");snd.chime();}
