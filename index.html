@@ -335,16 +335,18 @@ $("importbtn").onclick=()=>{const code=prompt("Paste your backup code:");if(!cod
 /* ---------- cloud save (Google sign-in; save stored on our own server) ---------- */
 const CLOUD_API="https://aetherseed.duckdns.org/carabao";
 const GCLIENT="1036179493918-l6su1t4tqbimtriad8e6c345nngrgeae.apps.googleusercontent.com";
-let gToken=null,gTokenAt=0,cloudPushT=0;
+let gToken=null,gTokenAt=0,cloudPushT=0,cloudWho="";
 function cloudOK(){return gToken&&Date.now()-gTokenAt<50*60*1000;} // Google tokens last ~1h
-function cloudStatus(m){const el=$("cloudstatus");if(el)el.textContent=m;}
+function cloudStatus(m){const el=$("cloudstatus");if(el)el.textContent=(cloudWho?"👤 "+cloudWho+" · ":"")+m;}
 function initCloud(){
   if(initCloud.done)return;initCloud.done=true;
   const s=document.createElement("script");s.src="https://accounts.google.com/gsi/client";s.async=true;
   s.onload=()=>{try{
     google.accounts.id.initialize({client_id:GCLIENT,callback:r=>{
       gToken=r.credential;gTokenAt=Date.now();
-      cloudStatus("☁️ Signed in — syncing...");cloudPull();}});
+      try{const pl=JSON.parse(decodeURIComponent(escape(atob(r.credential.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")))));
+        cloudWho=pl.name||pl.email||"";}catch(e){cloudWho="";}
+      cloudStatus("☁️ Signed in — syncing...");toast("👤 Signed in"+(cloudWho?" as "+cloudWho:"")+"!");cloudPull();}});
     google.accounts.id.renderButton($("gbtn"),{theme:"outline",size:"medium",width:220});
   }catch(e){cloudStatus("☁️ Google sign-in unavailable");}};
   s.onerror=()=>cloudStatus("☁️ Google sign-in blocked/offline");
