@@ -272,7 +272,7 @@ h1,h2,.fredoka{font-family:'Fredoka',sans-serif;}
    by care mistakes), starvation, or untreated sickness.
 ============================================================================ */
 const MIN=60*1000, HOUR=60*MIN;
-const EGG_MS=5*MIN, BABY_MS=65*MIN, NAP_AT=30*MIN, NAP_LEN=10*MIN;
+const EGG_MS=5*MIN, BABY_MS=60*MIN, NAP_AT=30*MIN, NAP_LEN=10*MIN; // baby stage: 60 min (ROM evolution counter)
 const CALL_WINDOW=15*MIN, NAG_LEN=15*MIN;
 const STAGES=["Egg","Baby","Child","Teen","Adult"];
 const $=id=>document.getElementById(id);
@@ -444,7 +444,6 @@ function scheduleFirstPoop(p,now){
   if(p.stage===2)return now+5*MIN;
   return now+3*HOUR;}
 function scheduleNextPoop(p,now){return p.stage===1?now+25*MIN:now+3*HOUR;}
-const SICK_INTERVAL=36*60; // minutes between scheduled sicknesses (mechanism from ROM; this value is an estimate)
 function lifespan(p){return Math.max(8,14-p.mistakes);} // old age, shortened by care mistakes
 /* [hunger, happy] minutes-per-heart — read directly from the original ROM's character table */
 function heartIntervals(p){
@@ -454,6 +453,24 @@ function heartIntervals(p){
   if(p.form==="glossy")return[81,91];// Mametchi tier
   if(p.form==="bantay")return[45,50];// secret character tier (needy!)
   return[60,70];}                    // Kuchipatchi/Nyorotchi tier
+/* minutes until scheduled sickness — ROM character table, exact */
+function sickInterval(p){
+  if(p.stage===1)return 45;          // Babytchi: sick once mid-baby-stage
+  if(p.stage===2)return 990;         // Marutchi
+  if(p.stage===3)return 1656;        // Tamatchi
+  if(p.form==="glossy")return 3900;  // Mametchi
+  if(p.form==="muddy")return 360;    // Nyorotchi (sickly!)
+  if(p.form==="bantay")return 660;   // Bill
+  return 1170;}                      // Kuchipatchi
+/* minutes in a stage before evolving — ROM character table, exact (ticks every real minute) */
+function evoMinutes(st){return st===2?1380:st===3?2220:Infinity;} // Marutchi 23h, Tamatchi 37h
+/* per-stage weight floor (ROM); ceiling is 99 */
+function minWeight(p){return p.stage===1?5:p.stage===2?10:p.stage===3?20:30;}
+/* heart-drops between false discipline calls — ROM seed value */
+function callSeed(p){
+  if(p.stage===2||p.stage===3)return 6;
+  if(p.form==="muddy"||p.form==="bantay")return 7;
+  return 15;}
 
 /* ---------- evolution ---------- */
 function evoType(){const p=P();
@@ -470,7 +487,7 @@ function petSVG(){
     return `<svg width="90" height="100" viewBox="0 0 90 100">
       <ellipse cx="45" cy="58" rx="34" ry="40" fill="${tint}" stroke="#cdbfa0" stroke-width="3"/>
       <circle cx="34" cy="48" r="4" fill="#cdbfa0"/><circle cx="56" cy="64" r="5" fill="#cdbfa0"/></svg>`;}
-  const fat=Math.max(0.82,Math.min(1.4,0.76+p.weight*0.022));
+  const fat=Math.max(0.82,Math.min(1.4,0.9+(p.weight-minWeight(p))*0.012)); // chubbiness relative to the stage's weight floor
   const sc=[0,0.5,0.66,0.86,1.1][p.stage], w=170*sc*fat, h=120*sc;
   let hide="#6b5d55",eye="happy",extra="";
   if(p.heritage==="racer")extra+=`<circle cx="146" cy="66" r="4" fill="#c94f4f"/>`;
@@ -590,17 +607,20 @@ function dieOldAge(){deathScreen(`${P().name||"Your carabao"} lived a full life 
 /* ---------- stages ---------- */
 function checkStage(){const p=P();const now=Date.now();
   if(p.stage===1&&now-p.hatched>BABY_MS){enterStage(2);}
-  else if(p.stage===2&&p.age>=3){enterStage(3);}
-  else if(p.stage===3&&p.age>=6){enterStage(4);}
-  else if(p.stage===4&&!p.form){} // form set at stage entry
+  else if(p.stage===2&&(p.evoLeft??1)<=0){enterStage(3);}  // ROM: 1380 minutes as child
+  else if(p.stage===3&&(p.evoLeft??1)<=0){enterStage(4);}  // ROM: 2220 minutes as teen
   // secret transform: adult Glossy with perfect record, at age 8+ (original: hidden adult at 8-12)
-  if(p.stage===4&&p.form==="glossy"&&p.age>=8&&p.mistakes===0&&p.disc>=100&&p.weight>=8&&p.weight<=18){
+  if(p.stage===4&&p.form==="glossy"&&p.age>=8&&p.mistakes===0&&p.disc>=100&&p.weight>=30&&p.weight<=40){
     p.form="bantay";S.unlocked.bantay=true;bounce();snd.evolve();
     toast("✨ SECRET EVOLUTION! The legendary Bantay!");}
 }
 function enterStage(st){const p=P();
   p.stage=st;
-  p.sickCount=0;p.sickTimer=SICK_INTERVAL; // ROM clears the sickness-episode counter on evolution
+  p.sickCount=0;p.sickTimer=sickInterval(p); // ROM clears the episode counter and reloads the sickness timer
+  p.evoLeft=evoMinutes(st);                  // ROM: minutes in this stage before evolving
+  if(st===2)p.disc=53;else if(st===3)p.disc=0; // ROM discipline init: Marutchi starts 8/15, Tamatchi 0
+  p.weight=Math.max(p.weight,minWeight(p));  // ROM raises weight to the stage floor
+  p.dropAcc=0;
   p.nextPoop=scheduleFirstPoop(p,Date.now());
   bounce();snd.evolve(); // rising 6-note arpeggio, as in the original ROM's evolution sound
   if(st===4){p.form=evoType();S.unlocked[p.form]=true;
@@ -636,7 +656,7 @@ function tick(){
 
   if(p.stage===0){
     if(now-p.born>EGG_MS){p.stage=1;p.hatched=now;p.nextPoop=scheduleFirstPoop(p,now);
-      p.hunger=1;p.happy=1; // ROM hatch init: both meters start at 1 of 4 hearts
+      p.hunger=1;p.happy=1;p.weight=5;p.sickTimer=45; // ROM hatch init: 1 heart each, weight 5, sick timer 45 min
       bounce();snd.hatch();toast("🐣 It hatched!");
       if(!p.name){$("naming").classList.add("open");}}
     render();save();return;}
@@ -660,6 +680,20 @@ function tick(){
     p.poos.push({b:16+Math.random()*6,l:55+Math.random()*25});
     p.nextPoop=scheduleNextPoop(p,now);}
 
+  /* --- sickness countdown (ROM: ticks every minute, day and night; poop overflow zeroes it) --- */
+  if(p.sickTimer===undefined)p.sickTimer=sickInterval(p);
+  if(!p.sick){
+    p.sickTimer-=mins;
+    if(p.poos.length>=8)p.sickTimer=0;
+    if(p.sickTimer<=0){
+      p.sick=true;p.sickSince=now;p.sickDoses=0;p.sickTimer=sickInterval(p);
+      p.sickCount=(p.sickCount||0)+1;say("🤒 ...");
+      if(p.sickCount>=3){die();return;}}} // ROM: third sickness in one stage = death
+  if(p.sick&&now-p.sickSince>6*HOUR){die();return;} // ROM: ~352 min untreated = death
+
+  /* --- evolution countdown (ROM: ticks every real minute, sleep included) --- */
+  if(p.evoLeft!==undefined&&p.evoLeft!==null)p.evoLeft-=mins;
+
   /* --- stat decay (only while awake; original pets rest untouched while asleep) --- */
   if(!p.asleep&&!p.napping){
     /* EXACT rates extracted from the P1 ROM's per-character stat table (minutes per heart) */
@@ -667,20 +701,11 @@ function tick(){
     p.hunger=clamp4(p.hunger-mins/hI);
     p.happy=clamp4(p.happy-mins/hpI);
     p.clean=clamp(p.clean-(0.05+p.poos.length*0.1)*mins);
-    /* misbehaving call (fills discipline 25% per proper scold) */
-    if(!p.nagging&&p.disc<100&&p.hunger>0&&p.happy>0&&Math.random()<0.004*mins){
-      p.nagging=true;p.nagSince=now;say("MOOO!! 📢");snd.beep();}
+    /* false discipline call (ROM: fires after a set number of heart-drops, not randomly) */
+    p.dropAcc=(p.dropAcc||0)+mins/hI+mins/hpI;
+    if(!p.nagging&&p.stage>=2&&p.disc<100&&p.hunger>0&&p.happy>0&&p.dropAcc>=callSeed(p)){
+      p.dropAcc=0;p.nagging=true;p.nagSince=now;say("MOOO!! 📢");snd.beep();}
     if(p.nagging&&now-p.nagSince>NAG_LEN){p.nagging=false;p.discMistakes++;}
-    /* sickness: deterministic countdown (ROM mechanism) — poop overflow zeroes it, 3 sicknesses per stage = death */
-    if(p.sickTimer===undefined)p.sickTimer=SICK_INTERVAL;
-    if(!p.sick){
-      p.sickTimer-=mins;
-      if(p.poos.length>=8)p.sickTimer=0;
-      if(p.sickTimer<=0){
-        p.sick=true;p.sickSince=now;p.sickDoses=0;p.sickTimer=SICK_INTERVAL;
-        p.sickCount=(p.sickCount||0)+1;say("🤒 ...");
-        if(p.sickCount>=3){die();return;}}}
-    if(p.sick&&now-p.sickSince>6*HOUR){die();return;} // ROM: ~352 min untreated = death
     /* starvation: 12 h with hunger OR happy at zero (ROM: 720-minute zero-hearts counter) */
     if(p.hunger<=0||p.happy<=0){
       if(!p.zeroSince)p.zeroSince=now;
@@ -729,21 +754,20 @@ $("a-feed").onclick=()=>{if(!canAct())return;const p=P();
   const menu=[["guavas","Guava","🍈"],["mango","Mango","🥭"],["banana","Banana","🍌"],["rice","Rice snack","🍙"]];
   for(const[k,label,em]of menu){const have=k==="guavas"?S.guavas:S.food[k];
     if(have>0){if(k==="guavas")S.guavas--;else S.food[k]--;
-      p.hunger=clamp4(p.hunger+1);p.weight+=1;eatAnim(em);say("nom nom "+label);render();save();return;}}
+      p.hunger=clamp4(p.hunger+1);p.weight=Math.min(99,p.weight+1);eatAnim(em);say("nom nom "+label);render();save();return;}}
   say("No food! Pick guavas 🌳");};
 $("a-snack").onclick=()=>{if(!canAct())return;const p=P();
   if(S.food.snack<=0){say("No snacks — buy turón 🛒");return;}
-  S.food.snack--;p.happy=clamp4(p.happy+1);p.weight+=2; // never refused, original rule
-  /* ROM rule: each snack ticks the hidden sickness countdown down extra — sweets hasten sickness */
-  if(!p.sick&&p.sickTimer!==undefined)p.sickTimer-=15;
+  S.food.snack--;p.happy=clamp4(p.happy+1);p.weight=Math.min(99,p.weight+2); // never refused; 99 cap (ROM)
+  /* ROM rule: each snack ticks the hidden sickness countdown down one extra minute */
+  if(!p.sick&&p.sickTimer!==undefined)p.sickTimer-=1;
   eatAnim("🍡");say("🍡 yum!!");render();save();};
 $("a-clean").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0)return;cleanAll();};
 $("a-med").onclick=()=>{const p=P();if(p.dead||p.paused||p.stage===0)return;
   if(!p.sick){say("not sick! 💪");snd.refuse();return;}
   if(S.meds<=0){say("No medicine — buy some 🛒");return;}
-  S.meds--;p.sickDoses=(p.sickDoses||0)+1;
-  if(p.sickDoses>=2){p.sick=false;p.sickDoses=0;toast("💊 All better!");snd.happy();} // ROM: fixed dose count, not random
-  else{say("💊 ...still sick, one more!");snd.chime();}
+  S.meds--;
+  p.sick=false;p.sickDoses=0;toast("💊 All better!");snd.happy(); // ROM dose values: every character cures in one dose
   render();save();};
 $("a-scold").onclick=()=>{const p=P();if(!canAct())return;
   if(p.nagging){p.nagging=false;p.disc=clamp(p.disc+25);say("...sorry 😔");toast("☝️ Discipline +25%");snd.chime();}
@@ -784,7 +808,7 @@ $("shopclose").onclick=()=>$("shop").classList.remove("open");
 
 /* ---------- game reward, original values: win = +1 happy heart, weight -1 win or lose ---------- */
 function gameReward(won,coins){const p=P();
-  p.weight=Math.max(6,p.weight-1);
+  p.weight=Math.max(minWeight(p),p.weight-1); // ROM: weight never drops below the stage floor
   if(won){p.happy=clamp4(p.happy+1);S.coins+=coins;snd.happy();}
   else snd.chime();
   render();save();}
@@ -847,7 +871,7 @@ function startRace(){if(!canAct())return;const p=P();
   let you=0,a=0,b=0;
   const yEl=$("r-you"),aEl=$("r-a"),bEl=$("r-b");
   [yEl,aEl,bEl].forEach(e=>e.style.left="0%");
-  const heavy=p.weight>=26?0.7:1;
+  const heavy=p.weight>=minWeight(p)+30?0.7:1;
   $("tapbtn").onpointerdown=()=>{if(!raceOn)return;you+=2.4*heavy;yEl.style.left=Math.min(you,88)+"%";tone(440+you*4,.04,"square",.05);};
   const ai=setInterval(()=>{if(!raceOn){clearInterval(ai);return;}
     a+=1.4+Math.random()*1.2;b+=1.2+Math.random()*1.4;
