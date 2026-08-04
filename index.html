@@ -199,6 +199,15 @@ h1,h2,.fredoka{font-family:'Fredoka',sans-serif;}
     <button class="act" id="a-mud"><span>🟤</span>Wallow</button>
   </div>
 
+  <div id="loginscreen" style="position:absolute;inset:0;z-index:200;background:linear-gradient(#aee3e8,#d8f0e2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;font-family:'Fredoka'">
+    <div style="font-size:56px">🐃</div>
+    <h2 style="color:#4a3f35;margin:0">Carabao Baby</h2>
+    <p style="font-size:13px;color:#6b5d55;max-width:280px;margin:0">Sign in to load your saved carabao from the cloud — it follows you on any device. Or play on this device only.</p>
+    <div id="gbtnlogin"></div>
+    <div id="loginmsg" style="font-size:12px;color:#6b5d55">Loading Google sign-in...</div>
+    <button class="closebtn" id="offlinebtn" style="background:#c8b27e;box-shadow:0 3px 0 #907c4d">Play without account</button>
+  </div>
+
   <div class="panel" id="shop">
     <div class="card">
       <h2>Sari-sari Shop 🛒</h2>
@@ -338,6 +347,12 @@ const GCLIENT="1036179493918-l6su1t4tqbimtriad8e6c345nngrgeae.apps.googleusercon
 let gToken=null,gTokenAt=0,cloudPushT=0,cloudWho="";
 function cloudOK(){return gToken&&Date.now()-gTokenAt<50*60*1000;} // Google tokens last ~1h
 function cloudStatus(m){const el=$("cloudstatus");if(el)el.textContent=(cloudWho?"👤 "+cloudWho+" · ":"")+m;}
+let lifeStarted=false;
+function beginLife(){
+  if(lifeStarted)return;lifeStarted=true;
+  $("loginscreen").style.display="none";
+  if(!S.introDone){$("cinema").style.display="flex";showIntro();}
+  render();tick();}
 function initCloud(){
   if(initCloud.done)return;initCloud.done=true;
   const s=document.createElement("script");s.src="https://accounts.google.com/gsi/client";s.async=true;
@@ -346,11 +361,17 @@ function initCloud(){
       gToken=r.credential;gTokenAt=Date.now();
       try{const pl=JSON.parse(decodeURIComponent(escape(atob(r.credential.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")))));
         cloudWho=pl.name||pl.email||"";}catch(e){cloudWho="";}
-      cloudStatus("☁️ Signed in — syncing...");toast("👤 Signed in"+(cloudWho?" as "+cloudWho:"")+"!");cloudPull();}});
+      cloudStatus("☁️ Signed in — syncing...");toast("👤 Signed in"+(cloudWho?" as "+cloudWho:"")+"!");
+      cloudPull().finally(beginLife);}});
     google.accounts.id.renderButton($("gbtn"),{theme:"outline",size:"medium",width:220});
-  }catch(e){cloudStatus("☁️ Google sign-in unavailable");}};
-  s.onerror=()=>cloudStatus("☁️ Google sign-in blocked/offline");
+    if($("gbtnlogin")&&!lifeStarted){
+      google.accounts.id.renderButton($("gbtnlogin"),{theme:"outline",size:"large",width:240});
+      $("loginmsg").textContent="Cloud save loads before the game starts.";
+      try{google.accounts.id.prompt();}catch(e){}}
+  }catch(e){cloudStatus("☁️ Google sign-in unavailable");$("loginmsg").textContent="Google sign-in unavailable — you can still play without an account.";}};
+  s.onerror=()=>{cloudStatus("☁️ Google sign-in blocked/offline");$("loginmsg").textContent="Google sign-in blocked or offline — you can still play without an account.";};
   document.head.appendChild(s);}
+$("offlinebtn").onclick=beginLife;
 async function cloudPull(){
   try{
     const r=await fetch(CLOUD_API+"/save",{headers:{authorization:"Bearer "+gToken}});
@@ -552,6 +573,7 @@ function enterStage(st){const p=P();
 
 /* ---------- tick ---------- */
 function tick(){
+  if(!lifeStarted)return; // frozen until the player signs in or picks offline play
   const p=P();if(p.dead)return;
   const now=Date.now();
   applySky();
@@ -824,8 +846,9 @@ dieOldAge=function(){const p=P();
 
 /* ---------- boot ---------- */
 applySky();
-if(S.introDone){$("cinema").style.display="none";}else showIntro();
-tick();render();
+$("cinema").style.display="none"; // intro (if any) plays after the login screen
+initCloud();
+render();
 </script>
 </body>
 </html>
