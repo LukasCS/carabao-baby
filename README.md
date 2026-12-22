@@ -53,3 +53,9 @@ One file: `index.html` (HTML + CSS + vanilla JS). Saves to localStorage; optiona
 - The Tamagotchi fan community (TamaTalk, Tamagotchi Wiki, Thaao's care guides) for decades of careful observation
 
 Tamagotchi is a trademark of Bandai. This is a non-commercial fan project with original art and code.
+
+## Screenshots
+
+![The live page, screenshot 1](shots/page-1.png)
+
+![The live page, screenshot 2](shots/page-2.png)
